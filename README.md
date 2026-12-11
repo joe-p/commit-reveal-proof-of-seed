@@ -70,6 +70,17 @@ HD rotation only accepts the standard ARC-52 address path below the coin-type no
 
 Revealing a seed (or an HD node above the coin-type level) publishes it on-chain. This protocol assumes a key is not reused across multiple networks, which is why the HD flow reveals only the Algorand coin-type node (`m/44'/283'`).
 
+## Limitations
+
+Proof of Seed only works when the legitimate owner can extract and reveal a valid preimage (either an RFC 8032 32-byte seed or a BIP32-Ed25519 `coin_type_node`). Accounts whose keys cannot produce one cannot be recovered through this protocol:
+
+- **Cloud KMS & HSMs (e.g. AWS KMS, GCP KMS, hardware security modules):** Keys are generated inside managed or tamper-resistant hardware and cannot be exported. Callers can request signatures, but can never retrieve the underlying seed.
+- **MPC / Threshold Signature Schemes (TSS):** Distributed key generation typically creates shares of the Ed25519 private scalar `a` directly rather than hashing a seed, so no `SHA-512(seed)` preimage exists at all.
+- **Hardware wallets without a seed backup:** If a user still has a working signing device that does not allow raw seed export, and has lost their recovery phrase, they cannot extract the seed or coin-type node needed to recover.
+- **Non-standard key generation or derivation paths:** Keys constructed directly from a raw Ed25519 scalar (without `SHA-512(seed)`), or HD addresses derived on paths outside the standard ARC-52 shape (`m/44'/283'/account'/change/index`), are not supported.
+
+Users and institutions relying on KMS, HSMs, or MPC should proactively migrate to post-quantum keys before an emergency freeze becomes necessary.
+
 ## Algorand Proof-of-Concept Implementation
 
 In production, this protocol would live at the consensus/protocol layer. This repository implements it with smart contracts to demonstrate that verification fits within existing AVM transaction size and compute limits without special exceptions.
