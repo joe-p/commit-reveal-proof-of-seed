@@ -81,6 +81,24 @@ Proof of Seed only works when the legitimate owner can extract and reveal a vali
 
 Users and institutions relying on KMS, HSMs, or MPC should proactively migrate to post-quantum keys before an emergency freeze becomes necessary.
 
+## Comparison with ZK Seed Proofs (Ed25519 PoKoS)
+
+An alternative approach is proving knowledge of an Ed25519 seed in zero knowledge rather than revealing it, as proposed in [ePrint 2025/1368](https://eprint.iacr.org/2025/1368) and implemented in Solana's [`ed25519-pokos-program`](https://github.com/solana-program/ed25519-pokos-program/tree/main/prover) using a Plonky3 STARK.
+
+Both designs rely on the same property—that `SHA-512` preimages remain hard to invert even if Ed25519 is broken—and share the same [limitations](#limitations) for KMS/HSM, MPC, and raw-scalar keys. They differ primarily in the trade-off between **zero-knowledge secrecy** and **simplicity/cost**:
+
+| | Proof of Seed (Commit-Reveal) | Ed25519 PoKoS (Plonky3 STARK) |
+| --- | --- | --- |
+| **Seed secrecy** | Reveals the seed (or HD coin-type node) on-chain. Unsafe for non-HD keys reused across networks; HD wallets isolate other chains by revealing only `m/44'/283'`. | Zero-knowledge. The seed never leaves the prover and can safely be reused across chains or to derive PQ keys from the same root. |
+| **Front-running defense** | Commit-reveal with global sequence numbers; relies on L1 censorship resistance across reveal window `W`. | Cryptographic: a 32-byte `context` (e.g., hash of the PQ key) is bound into the Fiat-Shamir transcript. No reveal window needed. |
+| **Client cost** | Negligible compute and memory (microseconds; runs on mobile and browser wallets). | Heavy: ~1.8 s and ~5.6 GB peak RAM at default 100-bit settings (`log_blowup = 10`; ~2.9 GB at `log_blowup = 9`). |
+| **Proof / payload size** | 64 bytes (non-HD) or 205 bytes (HD) + 32-byte commitment. | ~66 KB serialized STARK (~62–69 KB depending on blowup). |
+| **On-chain verification** | Single atomic group using existing opcodes (`sha512`, `ed25519verify_bare`). | ~75 ms natively; on-chain verification requires uploading the proof to a buffer account and verifying it across multiple transactions. |
+| **HD wallet support** | Supports BIP32-Ed25519 (ARC-52) directly; one coin-type reveal recovers all standard addresses beneath it. | RFC 8032 32-byte seeds only. Covers SLIP-0010 HD wallets one address at a time (each leaf key is an RFC 8032 seed), but cannot batch-recover a tree or verify BIP32-Ed25519 unclamped scalars. |
+| **Complexity & assumptions** | Minimal: SHA-256, SHA-512, and Ed25519 verification; small, easily auditable logic. | High: custom STARK AIR proving SHA-512 and non-native 255-bit Ed25519 scalar multiplication in a 31-bit field, plus FRI soundness assumptions. |
+
+In short, ZK seed proofs eliminate the reveal window and protect cross-network seed reuse, while commit-reveal avoids multi-gigabyte client proving, ~66 KB proofs, and complex STARK verification—and natively handles Algorand's BIP32-Ed25519 (ARC-52) HD wallets.
+
 ## Algorand Proof-of-Concept Implementation
 
 In production, this protocol would live at the consensus/protocol layer. This repository implements it with smart contracts to demonstrate that verification fits within existing AVM transaction size and compute limits without special exceptions.
