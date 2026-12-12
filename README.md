@@ -1,4 +1,4 @@
-# Proof of Seed
+# Commit-Reveal Proof of Seed
 
 In an emergency where quantum computing advances break Ed25519 signatures, blockchains may need to freeze Ed25519 accounts. This repository describes a protocol for unfreezing an account and rotating it to a post-quantum (PQ) key by proving knowledge of its underlying seed. It includes a proof-of-concept implemented on Algorand, though the protocol itself works for any blockchain.
 
