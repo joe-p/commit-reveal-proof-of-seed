@@ -1,7 +1,7 @@
 import { before, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import algosdk from 'algosdk'
-import { concat, getDispenser, hdNodeRevealLsig, randomKey, simulateLsig } from './common.ts'
+import { concat, getDispenser, bip32NodeRevealLsig, randomKey, simulateLsig } from './common.ts'
 import {
   type DerivationType,
   derivePath,
@@ -23,7 +23,7 @@ const simulate = (note: Uint8Array, overrides: Parameters<typeof simulateLsig>[3
 const note = (g: number, node: Uint8Array, edKey: Uint8Array, path: number[]) =>
   concat(new Uint8Array([g]), node, edKey, encodePath(node, path, g as DerivationType))
 
-/** A standard ARC-52 address path below the coin-type node: account' / change / index */
+/** A standard address path below the coin-type node: account' / change / index */
 const addressPath = (account: number, change: number, index: number) => [harden(account), change, index]
 
 /** A coin-type node m/44'/283' and an address under it */
@@ -38,9 +38,9 @@ const CHANGE = 133
 const WITNESSES = [137, 173]
 const INDEX = 169
 
-describe('HdNodeReveal', () => {
+describe('Bip32NodeReveal', () => {
   before(async () => {
-    lsig = hdNodeRevealLsig()
+    lsig = bip32NodeRevealLsig()
     dispenser = await getDispenser()
   })
 

@@ -2,7 +2,7 @@ import { before, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import algosdk from 'algosdk'
-import { algod, artifact, concat, getDispenser, hdNodeRevealLsig, randomKey, seedRevealLsig } from './common.ts'
+import { algod, artifact, concat, getDispenser, bip32NodeRevealLsig, randomKey, seedRevealLsig } from './common.ts'
 import {
   type DerivationType,
   derivePath,
@@ -18,8 +18,8 @@ const contract = new algosdk.ABIContract(JSON.parse(artifact('ProofOfSeed.arc56.
 const method = (name: string) => contract.getMethodByName(name)
 const enc = new TextEncoder()
 
-const DOMAIN = enc.encode('proof-of-seed/non-hd/commit')
-const HD_DOMAIN = enc.encode('proof-of-seed/hd/commit')
+const DOMAIN = enc.encode('proof-of-seed/non-bip32/commit')
+const BIP32_DOMAIN = enc.encode('proof-of-seed/bip32/commit')
 /** Falcon-1024 public key size, to exercise realistic box/arg sizes */
 const PQ_KEY_LEN = 1793
 
@@ -27,16 +27,16 @@ let dispenser: algosdk.Account
 let signer: algosdk.TransactionSigner
 const lsig = seedRevealLsig()
 const lsigSigner = algosdk.makeLogicSigAccountTransactionSigner(lsig)
-const hdLsig = hdNodeRevealLsig()
-const hdLsigSigner = algosdk.makeLogicSigAccountTransactionSigner(hdLsig)
+const bip32Lsig = bip32NodeRevealLsig()
+const bip32LsigSigner = algosdk.makeLogicSigAccountTransactionSigner(bip32Lsig)
 
 const sha256 = (data: Uint8Array) => new Uint8Array(createHash('sha256').update(data).digest())
 
 const commitmentFor = (seed: Uint8Array, edKey: Uint8Array, pqKey: Uint8Array) =>
   sha256(concat(DOMAIN, seed, edKey, pqKey))
 
-const hdCommitmentFor = (g: number, node: Uint8Array, pqKey: Uint8Array) =>
-  sha256(concat(HD_DOMAIN, new Uint8Array([g]), node, pqKey))
+const bip32CommitmentFor = (g: number, node: Uint8Array, pqKey: Uint8Array) =>
+  sha256(concat(BIP32_DOMAIN, new Uint8Array([g]), node, pqKey))
 
 /** Box key / getter argument for a node */
 const nodeId = (g: number, node: Uint8Array) => sha256(concat(new Uint8Array([g]), node))
@@ -44,7 +44,7 @@ const nodeId = (g: number, node: Uint8Array) => sha256(concat(new Uint8Array([g]
 /** A random coin-type node m/44'/283' */
 const randomNode = (g: DerivationType = PEIKERT) => derivePath(randomRoot(), [harden(44), harden(283)], g)
 
-/** A standard ARC-52 address path below the coin-type node */
+/** A standard address path below the coin-type node */
 const addressPath = (account: number, change: number, index: number) => [harden(account), change, index]
 
 const randomPqKey = () => crypto.getRandomValues(new Uint8Array(PQ_KEY_LEN))
@@ -197,15 +197,15 @@ class App {
     await atc.execute(algod, 4)
   }
 
-  async revealHd(g: number, node: Uint8Array, pqKey: Uint8Array) {
+  async revealBip32(g: number, node: Uint8Array, pqKey: Uint8Array) {
     const sp = await algod.getTransactionParams().do()
     const atc = new algosdk.AtomicTransactionComposer()
     atc.addMethodCall({
       appID: this.appId,
-      method: method('revealHd'),
+      method: method('revealBip32'),
       methodArgs: [await this.mbrPayment(1_000_000), g, node, pqKey],
       boxes: [
-        { appIndex: 0, name: concat(enc.encode('c'), hdCommitmentFor(g, node, pqKey)) },
+        { appIndex: 0, name: concat(enc.encode('c'), bip32CommitmentFor(g, node, pqKey)) },
         { appIndex: 0, name: concat(enc.encode('n'), nodeId(g, node)) },
         { appIndex: 0, name: new Uint8Array() },
         { appIndex: 0, name: new Uint8Array() },
@@ -218,10 +218,10 @@ class App {
   }
 
   /**
-   * Rotates edKey under a registered node, proven by the HdNodeReveal logicsig with note g || node || edKey || path.
+   * Rotates edKey under a registered node, proven by the Bip32NodeReveal logicsig with note g || node || edKey || path.
    * `edKey` defaults to the key derived from the node via `path`.
    */
-  async rotateHd(
+  async rotateBip32(
     g: number,
     node: Uint8Array,
     path: number[],
@@ -229,7 +229,7 @@ class App {
   ) {
     const edKey = opts.edKey ?? publicKey(derivePath(node, path, g as DerivationType))
     const sp = await algod.getTransactionParams().do()
-    const proofSender = opts.proofSender?.addr ?? hdLsig.address()
+    const proofSender = opts.proofSender?.addr ?? bip32Lsig.address()
     const proofTxn = algosdk.makePaymentTxnWithSuggestedParamsFromObject({
       sender: proofSender,
       receiver: proofSender,
@@ -237,12 +237,12 @@ class App {
       note: concat(new Uint8Array([g]), node, edKey, encodePath(node, path, g as DerivationType)),
       suggestedParams: { ...sp, flatFee: true, fee: 0n },
     })
-    const proofSigner = opts.proofSender ? algosdk.makeBasicAccountTransactionSigner(opts.proofSender) : hdLsigSigner
+    const proofSigner = opts.proofSender ? algosdk.makeBasicAccountTransactionSigner(opts.proofSender) : bip32LsigSigner
 
     const atc = new algosdk.AtomicTransactionComposer()
     atc.addMethodCall({
       appID: this.appId,
-      method: method('rotateHd'),
+      method: method('rotateBip32'),
       methodArgs: [await this.mbrPayment(100_000), { txn: proofTxn, signer: proofSigner }],
       boxes: [
         { appIndex: 0, name: concat(enc.encode('n'), nodeId(g, node)) },
@@ -316,10 +316,10 @@ class App {
     return pqKey
   }
 
-  /** getHdReveal via the app, with the full pq key read from the box and checked against the returned hash */
-  async getHdReveal(g: number, node: Uint8Array) {
+  /** getBip32Reveal via the app, with the full pq key read from the box and checked against the returned hash */
+  async getBip32Reveal(g: number, node: Uint8Array) {
     const id = nodeId(g, node)
-    const [commitIndex, expirationRound, pqKeyHash] = (await this.readonly('getHdReveal', id, 'n')) as [
+    const [commitIndex, expirationRound, pqKeyHash] = (await this.readonly('getBip32Reveal', id, 'n')) as [
       bigint,
       bigint,
       Uint8Array,
@@ -332,7 +332,7 @@ class App {
   }
 
   /** getRotatedKeyHash for a key rotated under a node, resolved to the node's full pq key */
-  async getHdRotatedKey(edKey: Uint8Array, g: number, node: Uint8Array) {
+  async getBip32RotatedKey(edKey: Uint8Array, g: number, node: Uint8Array) {
     const id = nodeId(g, node)
     const extra = [concat(enc.encode('a'), edKey), concat(enc.encode('n'), id)]
     const hash = new Uint8Array((await this.readonly('getRotatedKeyHash', edKey, 'r', extra)) as Uint8Array)
@@ -342,7 +342,7 @@ class App {
   }
 
   /** The node id an ed key was rotated under, read from its box */
-  async getHdRotation(edKey: Uint8Array) {
+  async getBip32Rotation(edKey: Uint8Array) {
     const { value } = await algod.getApplicationBoxByName(this.appId, concat(enc.encode('a'), edKey)).do()
     return new Uint8Array(value)
   }
@@ -560,7 +560,7 @@ describe('ProofOfSeed', () => {
   })
 })
 
-describe('ProofOfSeed HD', () => {
+describe('ProofOfSeed BIP32', () => {
   before(async () => {
     dispenser = await getDispenser()
     signer = algosdk.makeBasicAccountTransactionSigner(dispenser)
@@ -575,12 +575,12 @@ describe('ProofOfSeed HD', () => {
       const node = randomNode(g)
       const pqKey = randomPqKey()
 
-      const c = await app.commit(hdCommitmentFor(g, node, pqKey))
+      const c = await app.commit(bip32CommitmentFor(g, node, pqKey))
 
       await advanceTo(c.revealRound)
-      await app.revealHd(g, node, pqKey)
+      await app.revealBip32(g, node, pqKey)
 
-      assert.deepEqual(await app.getHdReveal(g, node), {
+      assert.deepEqual(await app.getBip32Reveal(g, node), {
         commitIndex: c.index,
         expirationRound: c.expirationRound,
         pqKey,
@@ -598,22 +598,22 @@ describe('ProofOfSeed HD', () => {
     const honestPq = randomPqKey()
     const attackerPq = randomPqKey()
 
-    const honest = await app.commit(hdCommitmentFor(PEIKERT, node, honestPq))
-    const attacker = await app.commit(hdCommitmentFor(PEIKERT, node, attackerPq))
+    const honest = await app.commit(bip32CommitmentFor(PEIKERT, node, honestPq))
+    const attacker = await app.commit(bip32CommitmentFor(PEIKERT, node, attackerPq))
     assert.ok(honest.index < attacker.index)
 
     await advanceTo(attacker.revealRound)
-    await app.revealHd(PEIKERT, node, attackerPq)
-    assert.equal((await app.getHdReveal(PEIKERT, node)).commitIndex, attacker.index)
+    await app.revealBip32(PEIKERT, node, attackerPq)
+    assert.equal((await app.getBip32Reveal(PEIKERT, node)).commitIndex, attacker.index)
 
-    await app.revealHd(PEIKERT, node, honestPq)
-    assert.deepEqual(await app.getHdReveal(PEIKERT, node), {
+    await app.revealBip32(PEIKERT, node, honestPq)
+    assert.deepEqual(await app.getBip32Reveal(PEIKERT, node), {
       commitIndex: honest.index,
       expirationRound: honest.expirationRound,
       pqKey: honestPq,
     })
 
-    await assert.rejects(app.revealHd(PEIKERT, node, attackerPq), /assert failed/)
+    await assert.rejects(app.revealBip32(PEIKERT, node, attackerPq), /assert failed/)
 
     await advanceTo(honest.expirationRound)
     assert.deepEqual(await app.getNodeKey(PEIKERT, node), honestPq)
@@ -623,49 +623,49 @@ describe('ProofOfSeed HD', () => {
     const app = await App.deploy()
     const node = randomNode()
     const pqKey = randomPqKey()
-    const c = await app.commit(hdCommitmentFor(PEIKERT, node, pqKey))
+    const c = await app.commit(bip32CommitmentFor(PEIKERT, node, pqKey))
     await advanceTo(c.revealRound)
 
     // Different pq key, node, or derivation type than committed
-    await assert.rejects(app.revealHd(PEIKERT, node, randomPqKey()), /assert failed/)
-    await assert.rejects(app.revealHd(PEIKERT, randomNode(), pqKey), /assert failed/)
-    await assert.rejects(app.revealHd(KHOVRATOVICH, node, pqKey), /assert failed/)
+    await assert.rejects(app.revealBip32(PEIKERT, node, randomPqKey()), /assert failed/)
+    await assert.rejects(app.revealBip32(PEIKERT, randomNode(), pqKey), /assert failed/)
+    await assert.rejects(app.revealBip32(KHOVRATOVICH, node, pqKey), /assert failed/)
   })
 
   it('rejects an unknown derivation type', async () => {
     const app = await App.deploy()
     const node = randomNode()
     const pqKey = randomPqKey()
-    const c = await app.commit(hdCommitmentFor(8, node, pqKey))
+    const c = await app.commit(bip32CommitmentFor(8, node, pqKey))
     await advanceTo(c.revealRound)
-    await assert.rejects(app.revealHd(8, node, pqKey), /assert failed/)
+    await assert.rejects(app.revealBip32(8, node, pqKey), /assert failed/)
   })
 
-  it('does not accept a non-HD commitment for an HD reveal (domain separation)', async () => {
+  it('does not accept a non-BIP32 commitment for a BIP32 reveal (domain separation)', async () => {
     const app = await App.deploy()
     const node = randomNode()
     const pqKey = randomPqKey()
-    // Same bytes as the HD preimage, but under the non-HD domain
+    // Same bytes as the BIP32 preimage, but under the non-BIP32 domain
     const c = await app.commit(sha256(concat(DOMAIN, new Uint8Array([PEIKERT]), node, pqKey)))
     await advanceTo(c.revealRound)
-    await assert.rejects(app.revealHd(PEIKERT, node, pqKey), /assert failed/)
+    await assert.rejects(app.revealBip32(PEIKERT, node, pqKey), /assert failed/)
   })
 
   it('enforces the reveal window', async () => {
     const app = await App.deploy(10n, 10n)
     const node = randomNode()
     const pqKey = randomPqKey()
-    const c = await app.commit(hdCommitmentFor(PEIKERT, node, pqKey))
+    const c = await app.commit(bip32CommitmentFor(PEIKERT, node, pqKey))
 
-    await assert.rejects(app.revealHd(PEIKERT, node, pqKey), /assert failed/)
+    await assert.rejects(app.revealBip32(PEIKERT, node, pqKey), /assert failed/)
 
     await advanceTo(c.expirationRound)
-    await assert.rejects(app.revealHd(PEIKERT, node, pqKey), /assert failed/)
+    await assert.rejects(app.revealBip32(PEIKERT, node, pqKey), /assert failed/)
     await assert.rejects(app.getNodeKey(PEIKERT, node), /assert failed/)
   })
 })
 
-describe('ProofOfSeed HD rotation', () => {
+describe('ProofOfSeed BIP32 rotation', () => {
   before(async () => {
     dispenser = await getDispenser()
     signer = algosdk.makeBasicAccountTransactionSigner(dispenser)
@@ -676,9 +676,9 @@ describe('ProofOfSeed HD rotation', () => {
     const app = await App.deploy()
     const node = randomNode(g)
     const pqKey = randomPqKey()
-    const c = await app.commit(hdCommitmentFor(g, node, pqKey))
+    const c = await app.commit(bip32CommitmentFor(g, node, pqKey))
     await advanceTo(c.revealRound)
-    await app.revealHd(g, node, pqKey)
+    await app.revealBip32(g, node, pqKey)
     await advanceTo(c.expirationRound)
     return { app, node, pqKey }
   }
@@ -689,11 +689,11 @@ describe('ProofOfSeed HD rotation', () => {
   ] as const) {
     it(`rotates addresses under a registered node (${name})`, async () => {
       const { app, node, pqKey } = await registeredNode(g)
-      // Standard ARC-52 addresses (account' / change / index)
+      // Standard BIP32-Ed25519 addresses (account' / change / index)
       for (const path of [addressPath(0, 0, 0), addressPath(0, 0, 1), addressPath(0, 1, 0), addressPath(4, 0, 99)]) {
-        const edKey = await app.rotateHd(g, node, path)
-        assert.deepEqual(await app.getHdRotation(edKey), nodeId(g, node))
-        assert.deepEqual(await app.getHdRotatedKey(edKey, g, node), pqKey)
+        const edKey = await app.rotateBip32(g, node, path)
+        assert.deepEqual(await app.getBip32Rotation(edKey), nodeId(g, node))
+        assert.deepEqual(await app.getBip32RotatedKey(edKey, g, node), pqKey)
       }
     })
   }
@@ -702,36 +702,36 @@ describe('ProofOfSeed HD rotation', () => {
     const app = await App.deploy()
     const node = randomNode()
     const pqKey = randomPqKey()
-    const c = await app.commit(hdCommitmentFor(PEIKERT, node, pqKey))
+    const c = await app.commit(bip32CommitmentFor(PEIKERT, node, pqKey))
     await advanceTo(c.revealRound)
-    await app.revealHd(PEIKERT, node, pqKey)
-    await assert.rejects(app.rotateHd(PEIKERT, node, addressPath(0, 0, 0)), /assert failed/)
+    await app.revealBip32(PEIKERT, node, pqKey)
+    await assert.rejects(app.rotateBip32(PEIKERT, node, addressPath(0, 0, 0)), /assert failed/)
   })
 
   it('rejects an unregistered node', async () => {
     const { app } = await registeredNode()
     // A valid proof, but for a node that was never revealed
-    await assert.rejects(app.rotateHd(PEIKERT, randomNode(), addressPath(0, 0, 0)), /assert failed/)
+    await assert.rejects(app.rotateBip32(PEIKERT, randomNode(), addressPath(0, 0, 0)), /assert failed/)
     // The same node under the other derivation type is a different (unregistered) node
     const { node } = await registeredNode()
-    await assert.rejects(app.rotateHd(KHOVRATOVICH, node, addressPath(0, 0, 0)), /assert failed/)
+    await assert.rejects(app.rotateBip32(KHOVRATOVICH, node, addressPath(0, 0, 0)), /assert failed/)
   })
 
   it('rejects a key not derived from the node', async () => {
     const { app, node } = await registeredNode()
     const { edKey } = randomKey()
-    await assert.rejects(app.rotateHd(PEIKERT, node, addressPath(0, 0, 0), { edKey }), /rejected by logic/)
+    await assert.rejects(app.rotateBip32(PEIKERT, node, addressPath(0, 0, 0), { edKey }), /rejected by logic/)
   })
 
   it('rejects the node key itself (empty path)', async () => {
     const { app, node } = await registeredNode()
-    await assert.rejects(app.rotateHd(PEIKERT, node, [], { edKey: publicKey(node) }), /rejected by logic/)
+    await assert.rejects(app.rotateBip32(PEIKERT, node, [], { edKey: publicKey(node) }), /rejected by logic/)
   })
 
   it("rejects paths that are not account' / change / index", async () => {
     const { app, node } = await registeredNode()
     for (const path of [[0, 0, 0], [harden(0)], [harden(0), 0], [harden(0), harden(0), 0], [harden(0), 0, 0, 0]]) {
-      await assert.rejects(app.rotateHd(PEIKERT, node, path), /rejected by logic/)
+      await assert.rejects(app.rotateBip32(PEIKERT, node, path), /rejected by logic/)
     }
   })
 
@@ -739,34 +739,34 @@ describe('ProofOfSeed HD rotation', () => {
     // Once the coin-type node is public, anyone can derive and register its account node. With the fixed path shape
     // that node can only claim account' / x' / change / index, never the owner's account' / change / index.
     const { app, node, pqKey } = await registeredNode()
-    const owned = await app.rotateHd(PEIKERT, node, addressPath(0, 0, 0))
+    const owned = await app.rotateBip32(PEIKERT, node, addressPath(0, 0, 0))
 
     const account = derivePath(node, [harden(0)], PEIKERT)
     const attackerPq = randomPqKey()
-    const c = await app.commit(hdCommitmentFor(PEIKERT, account, attackerPq))
+    const c = await app.commit(bip32CommitmentFor(PEIKERT, account, attackerPq))
     await advanceTo(c.revealRound)
-    await app.revealHd(PEIKERT, account, attackerPq)
+    await app.revealBip32(PEIKERT, account, attackerPq)
     await advanceTo(c.expirationRound)
 
     // The soft-only path from the account node to the owner's address is rejected
-    await assert.rejects(app.rotateHd(PEIKERT, account, [0, 0], { edKey: owned }), /rejected by logic/)
-    assert.deepEqual(await app.getHdRotatedKey(owned, PEIKERT, node), pqKey)
+    await assert.rejects(app.rotateBip32(PEIKERT, account, [0, 0], { edKey: owned }), /rejected by logic/)
+    assert.deepEqual(await app.getBip32RotatedKey(owned, PEIKERT, node), pqKey)
   })
 
   it('rejects a proof not sent by the logicsig', async () => {
     const { app, node } = await registeredNode()
-    await assert.rejects(app.rotateHd(PEIKERT, node, addressPath(0, 0, 0), { proofSender: dispenser }), /assert failed/)
+    await assert.rejects(app.rotateBip32(PEIKERT, node, addressPath(0, 0, 0), { proofSender: dispenser }), /assert failed/)
   })
 
   it('rejects rotating the same key twice', async () => {
     const { app, node } = await registeredNode()
-    await app.rotateHd(PEIKERT, node, addressPath(0, 0, 0))
-    await assert.rejects(app.rotateHd(PEIKERT, node, addressPath(0, 0, 0)), /assert failed/)
+    await app.rotateBip32(PEIKERT, node, addressPath(0, 0, 0))
+    await assert.rejects(app.rotateBip32(PEIKERT, node, addressPath(0, 0, 0)), /assert failed/)
   })
 
   it('getRotatedKeyHash still fails for keys with no reveal or rotation', async () => {
     const { app, node } = await registeredNode()
     const edKey = publicKey(derivePath(node, addressPath(5, 0, 0), PEIKERT))
-    await assert.rejects(app.getHdRotatedKey(edKey, PEIKERT, node), /assert failed/)
+    await assert.rejects(app.getBip32RotatedKey(edKey, PEIKERT, node), /assert failed/)
   })
 })

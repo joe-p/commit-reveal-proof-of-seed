@@ -1,8 +1,8 @@
 import { assert, BigUint, biguint, Bytes, bytes, Global, LogicSig, logicsig, op, Txn, TransactionType, uint64 } from '@algorandfoundation/algorand-typescript'
 import { BASE_POINT, L, padTo, reverseBytes } from './seed-reveal.algo'
 
-/** Message signed by the synthetic signature (domain separated from the non-HD logicsig) */
-const MESSAGE = Bytes('proof-of-seed/hd')
+/** Message signed by the synthetic signature (domain separated from the non-BIP32 logicsig) */
+const MESSAGE = Bytes('proof-of-seed/bip32')
 
 /** Derivation types, identified by `g`: the number of most-significant bits zeroed from each derived zL */
 const KHOVRATOVICH: uint64 = 32
@@ -37,7 +37,7 @@ function toLe32(n: biguint): bytes {
 /** Whether `a` is the public key of scalar `k` (kL*B, no clamping), checked with a synthetic signature: R = B and
  * S = (1 + h*k) mod L with h = SHA512(R || A || M) mod L. ed25519verify_bare checks S*B == R + h*A, which reduces to
  * h*(k*B - A) == 0. Since A is caller-supplied it may have a small-order component T, so strictly this proves that
- * the prime-order part of A is k*B (and h*T == 0). ARC-52 keys never have T != 0. See NonHdSeedReveal */
+ * the prime-order part of A is k*B (and h*T == 0). BIP32-Ed25519 keys never have T != 0. See NonBip32SeedReveal */
 function isPublicKey(k: biguint, a: bytes): boolean {
   const h: biguint = le(op.sha512(BASE_POINT.concat(a).concat(MESSAGE))) % L
   const s: biguint = (h * k + BigUint(1)) % L
@@ -51,8 +51,8 @@ function isPublicKey(k: biguint, a: bytes): boolean {
 const NOTE_LENGTH: uint64 = 205
 
 /**
- * Proves that a revealed BIP32-Ed25519 (ARC-52) extended private key `coin_type_node = kL || kR || cc` derives a given
- * ed25519 public key through exactly the standard ARC-52 address path below the coin-type node:
+ * Proves that a revealed BIP32-Ed25519 extended private key `coin_type_node = kL || kR || cc` derives a given
+ * ed25519 public key through exactly the standard address path below the coin-type node:
  * account' / change / index (one hardened step, then two soft steps).
  *
  * Each step i (uint32 little-endian) computes, depending on whether it is hardened (i >= 2^31) or soft:
@@ -81,7 +81,7 @@ const NOTE_LENGTH: uint64 = 205
  *     soft subtree.
  * A hardened step hashes kL || kR, and kR is revealed by neither a discrete log nor an xpub. After it, the claimed key
  * can't be steered to a chosen x or replayed from public data. The HMAC acts as the one-way step that SHA512(seed)
- * provides in the non-HD logicsig.
+ * provides in the non-BIP32 logicsig.
  *
  * Why the path shape is fixed: once a node N is revealed, anyone can derive and commit to its children. With a fixed
  * shape, a node derived from N can only claim addresses at N / x / account' / change / index, which no standard wallet
@@ -89,7 +89,7 @@ const NOTE_LENGTH: uint64 = 205
  * m/44'/283'/account'/change/index.
  */
 @logicsig({ avmVersion: 13 })
-export class HdNodeReveal extends LogicSig {
+export class Bip32NodeReveal extends LogicSig {
   program(): boolean {
     // Safety: this account should only ever be used as a stateless verifier
     assert(Txn.typeEnum === TransactionType.Payment, 'must be payment')

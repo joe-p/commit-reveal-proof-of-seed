@@ -9,7 +9,7 @@ let dispenser: algosdk.Account
 const simulate = (note: Uint8Array, overrides: Parameters<typeof simulateLsig>[3] = {}) =>
   simulateLsig(lsig, dispenser, note, overrides)
 
-describe('NonHdSeedReveal', () => {
+describe('NonBip32SeedReveal', () => {
   before(async () => {
     lsig = seedRevealLsig()
     dispenser = await getDispenser()

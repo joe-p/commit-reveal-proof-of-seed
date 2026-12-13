@@ -8,10 +8,10 @@ const kmd = new algosdk.Kmd(TOKEN, 'http://localhost', 4002)
 export const artifact = (name: string) => readFileSync(new URL(`../artifacts/${name}`, import.meta.url))
 
 /** The seed reveal logicsig, loaded from the exact bytecode puya assembled (and embedded in the app) */
-export const seedRevealLsig = () => new algosdk.LogicSigAccount(artifact('NonHdSeedReveal.bin'))
+export const seedRevealLsig = () => new algosdk.LogicSigAccount(artifact('NonBip32SeedReveal.bin'))
 
-/** The HD node reveal logicsig */
-export const hdNodeRevealLsig = () => new algosdk.LogicSigAccount(artifact('HdNodeReveal.bin'))
+/** The BIP32 node reveal logicsig */
+export const bip32NodeRevealLsig = () => new algosdk.LogicSigAccount(artifact('Bip32NodeReveal.bin'))
 
 /** A funded localnet account from the default KMD wallet */
 export async function getDispenser(): Promise<algosdk.Account> {

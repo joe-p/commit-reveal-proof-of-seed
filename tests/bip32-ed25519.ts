@@ -1,5 +1,5 @@
 /**
- * Minimal BIP32-Ed25519 (ARC-52) reference for private child derivation, mirroring @algorandfoundation/xhd-wallet-api
+ * Minimal BIP32-Ed25519 reference for private child derivation, mirroring @algorandfoundation/xhd-wallet-api
  * (bip32-ed25519.ts: fromSeed, deriveChildNodePrivate).
  */
 import { createHash, createHmac, randomBytes } from 'node:crypto'
@@ -56,7 +56,7 @@ export const publicKey = (node: Uint8Array) => ed.Point.BASE.multiply(leToInt(no
 export const randomRoot = () => fromSeed(randomBytes(32))
 
 /**
- * Path encoding used by the HdNodeReveal note, given the node the path starts from: per index, uint32 little-endian,
+ * Path encoding used by the Bip32NodeReveal note, given the node the path starts from: per index, uint32 little-endian,
  * followed for soft indices by the parent's public key (which the logicsig can't compute, so it verifies a witness)
  */
 export function encodePath(node: Uint8Array, path: number[], g: DerivationType): Uint8Array {

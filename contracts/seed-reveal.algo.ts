@@ -7,7 +7,7 @@ export const L: biguint = BigUint(7237005577332262213973186563042994240857116359
 export const BASE_POINT = Bytes.fromHex('5866666666666666666666666666666666666666666666666666666666666666')
 
 /** Message signed by the synthetic signature. Any constant works; this just provides domain separation. */
-const MESSAGE = Bytes('proof-of-seed/non-hd')
+const MESSAGE = Bytes('proof-of-seed/non-bip32')
 
 /** Reverses a byte array (used to convert between ed25519 little-endian and AVM big-endian integers) */
 export function reverseBytes(b: bytes): bytes {
@@ -50,7 +50,7 @@ export function padTo(b: bytes, len: uint64): bytes {
  *     account can never be drained. Fees must be covered by another transaction in the group.
  */
 @logicsig({ avmVersion: 13 })
-export class NonHdSeedReveal extends LogicSig {
+export class NonBip32SeedReveal extends LogicSig {
   program(): boolean {
     // Safety: this account should only ever be used as a stateless verifier
     assert(Txn.typeEnum === TransactionType.Payment, 'must be payment')

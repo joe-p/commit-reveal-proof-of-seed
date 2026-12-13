@@ -14,16 +14,16 @@ import {
   op,
   uint64,
 } from '@algorandfoundation/algorand-typescript'
-import { HdNodeReveal } from './hd-node-reveal.algo'
-import { NonHdSeedReveal } from './seed-reveal.algo'
+import { Bip32NodeReveal } from './bip32-node-reveal.algo'
+import { NonBip32SeedReveal } from './seed-reveal.algo'
 
-/** Domain separator for non-HD commitments */
-const NON_HD_COMMIT_DOMAIN = Bytes('proof-of-seed/non-hd/commit')
+/** Domain separator for non-BIP32 commitments */
+const NON_BIP32_COMMIT_DOMAIN = Bytes('proof-of-seed/non-bip32/commit')
 
-/** Domain separator for HD commitments */
-const HD_COMMIT_DOMAIN = Bytes('proof-of-seed/hd/commit')
+/** Domain separator for BIP32 commitments */
+const BIP32_COMMIT_DOMAIN = Bytes('proof-of-seed/bip32/commit')
 
-/** BIP32-Ed25519 derivation types, identified by the number of bits zeroed from each derived zL (see HdNodeReveal) */
+/** BIP32-Ed25519 derivation types, identified by the number of bits zeroed from each derived zL (see Bip32NodeReveal) */
 const KHOVRATOVICH: uint64 = 32
 const PEIKERT: uint64 = 9
 
@@ -37,7 +37,7 @@ type Commit = {
   expirationRound: uint64
 }
 
-/** The earliest-committed valid reveal for an ed25519 key or HD node */
+/** The earliest-committed valid reveal for an ed25519 key or BIP32 node */
 type Reveal = {
   /** Sequence number of the matching commitment (lower = earlier) */
   commitIndex: uint64
@@ -61,16 +61,16 @@ type RevealInfo = {
  * Commits are accepted at any round. A commitment made at round C gets its own reveal round R = C + revealDelay and
  * expiration round E = R + revealWindow:
  *   - at C:           commit H(domain || seed || ed_key || pq_key)  or  H(domain || g || coin_type_node || pq_key)
- *   - R <= round < E: reveal seed (verified by the NonHdSeedReveal logicsig) or coin_type_node
+ *   - R <= round < E: reveal seed (verified by the NonBip32SeedReveal logicsig) or coin_type_node
  *   - round >= E:     if it is the earliest-committed valid reveal for its ed_key, the ed_key rotates to its pq_key. If
  *                     it is the earliest-committed valid reveal for its node, the node is registered to its pq_key, and
- *                     any address proven (by the HdNodeReveal logicsig) to be under the node can be rotated to it
+ *                     any address proven (by the Bip32NodeReveal logicsig) to be under the node can be rotated to it
  *
  * The delays are fixed at creation, so a commitment's E is never earlier than that of any commitment before it. A
  * stored reveal can only be replaced by an earlier commitment, which must be revealed before its own (earlier or equal)
  * E. So once round >= the stored reveal's E, nothing can replace it, and it is final.
  *
- * If an ed_key has both a non-HD reveal and an HD rotation, the one with the earlier commitment wins. (In practice
+ * If an ed_key has both a non-BIP32 reveal and a BIP32 rotation, the one with the earlier commitment wins. (In practice
  * this can't happen: a key is either derived from a seed or from a node, and claiming it the other way requires a
  * SHA512/HMAC preimage.)
  *
@@ -96,10 +96,10 @@ export class ProofOfSeed extends Contract {
   reveals = BoxMap<bytes<32>, Reveal>({ keyPrefix: 'r' })
 
   /** node id = sha256(g || coin_type_node) => earliest-committed valid reveal */
-  hdReveals = BoxMap<bytes<32>, Reveal>({ keyPrefix: 'n' })
+  bip32Reveals = BoxMap<bytes<32>, Reveal>({ keyPrefix: 'n' })
 
   /** ed_key => id of the earliest-committed registered node it was proven to be under */
-  hdRotations = BoxMap<bytes<32>, bytes<32>>({ keyPrefix: 'a' })
+  bip32Rotations = BoxMap<bytes<32>, bytes<32>>({ keyPrefix: 'a' })
 
   @abimethod({ onCreate: 'require' })
   create(revealDelay: uint64, revealWindow: uint64): void {
@@ -109,12 +109,12 @@ export class ProofOfSeed extends Contract {
   }
 
   /**
-   * Commit to a non-HD or HD reveal. The commitment is hiding, so it reveals nothing about which key or node is being
+   * Commit to a non-BIP32 or BIP32 reveal. The commitment is hiding, so it reveals nothing about which key or node is being
    * claimed (or even which kind of commitment it is).
    *
    * @param mbrPayment payment to the app covering the box MBR
-   * @param commitment sha256(NON_HD_COMMIT_DOMAIN || seed || ed_key || pq_key) or
-   *                   sha256(HD_COMMIT_DOMAIN || g || coin_type_node || pq_key)
+   * @param commitment sha256(NON_BIP32_COMMIT_DOMAIN || seed || ed_key || pq_key) or
+   *                   sha256(BIP32_COMMIT_DOMAIN || g || coin_type_node || pq_key)
    * @returns the commitment's sequence number and reveal window
    */
   commit(mbrPayment: gtxn.PaymentTxn, commitment: bytes<32>): Commit {
@@ -133,32 +133,32 @@ export class ProofOfSeed extends Contract {
   }
 
   /**
-   * Reveal the seed for an ed25519 key. Must be grouped with a NonHdSeedReveal logicsig transaction whose note is
+   * Reveal the seed for an ed25519 key. Must be grouped with a NonBip32SeedReveal logicsig transaction whose note is
    * seed || ed_key, which proves that seed derives ed_key.
    *
    * If a valid reveal already exists for ed_key, this one replaces it only if its commitment is strictly earlier.
    *
    * @param mbrPayment payment to the app covering any increase in box MBR
-   * @param seedReveal the NonHdSeedReveal logicsig transaction
+   * @param seedReveal the NonBip32SeedReveal logicsig transaction
    * @param pqKey the post-quantum key that was committed to
    */
   reveal(mbrPayment: gtxn.PaymentTxn, seedReveal: gtxn.PaymentTxn, pqKey: bytes): void {
     // The logicsig only approves if note = seed || ed_key and seed derives ed_key
-    assert(seedReveal.sender === compile(NonHdSeedReveal).account, 'must be seed reveal logicsig')
+    assert(seedReveal.sender === compile(NonBip32SeedReveal).account, 'must be seed reveal logicsig')
     const seed = seedReveal.note.slice(0, 32)
     const edKey = seedReveal.note.slice(32, 64).toFixed({ length: 32 })
 
-    const commitment = op.sha256(NON_HD_COMMIT_DOMAIN.concat(seed).concat(edKey).concat(pqKey))
+    const commitment = op.sha256(NON_BIP32_COMMIT_DOMAIN.concat(seed).concat(edKey).concat(pqKey))
     this.storeReveal(this.reveals(edKey), commitment, pqKey, mbrPayment)
   }
 
   /**
-   * Reveal the BIP32-Ed25519 (ARC-52) extended private key at m/44'/283', coin_type_node = kL || kR || cc. After E,
+   * Reveal the BIP32-Ed25519 extended private key at m/44'/283', coin_type_node = kL || kR || cc. After E,
    * the node is registered to the pq_key, which can then rotate any address proven to be derived from the node via
    * account' / change / index.
    *
    * No proof is needed here: the commitment binds (g, coin_type_node, pq_key), and a node only gains rights over
-   * addresses later proven (with the HdNodeReveal logicsig) to be beneath it.
+   * addresses later proven (with the Bip32NodeReveal logicsig) to be beneath it.
    *
    * If a valid reveal already exists for the node, this one replaces it only if its commitment is strictly earlier.
    *
@@ -167,16 +167,16 @@ export class ProofOfSeed extends Contract {
    * @param coinTypeNode kL || kR || cc
    * @param pqKey the post-quantum key that was committed to
    */
-  revealHd(mbrPayment: gtxn.PaymentTxn, derivationType: uint64, coinTypeNode: bytes<96>, pqKey: bytes): void {
+  revealBip32(mbrPayment: gtxn.PaymentTxn, derivationType: uint64, coinTypeNode: bytes<96>, pqKey: bytes): void {
     assert(derivationType === PEIKERT || derivationType === KHOVRATOVICH, 'unknown derivation type')
 
     const node = op.itob(derivationType).slice(7, 8).concat(coinTypeNode)
-    const commitment = op.sha256(HD_COMMIT_DOMAIN.concat(node).concat(pqKey))
-    this.storeReveal(this.hdReveals(op.sha256(node)), commitment, pqKey, mbrPayment)
+    const commitment = op.sha256(BIP32_COMMIT_DOMAIN.concat(node).concat(pqKey))
+    this.storeReveal(this.bip32Reveals(op.sha256(node)), commitment, pqKey, mbrPayment)
   }
 
   /**
-   * Rotate an ed25519 key under a registered HD node. Must be grouped with an HdNodeReveal logicsig transaction whose
+   * Rotate an ed25519 key under a registered BIP32 node. Must be grouped with a Bip32NodeReveal logicsig transaction whose
    * note is g || coin_type_node || ed_key || path, which proves ed_key is derived from coin_type_node via
    * account' / change / index. Anyone may submit this: the node is public after its reveal and the proof is the authority.
    *
@@ -184,23 +184,23 @@ export class ProofOfSeed extends Contract {
    * already rotated under another node, this one replaces it only if the node's commitment is strictly earlier.
    *
    * @param mbrPayment payment to the app covering any increase in box MBR
-   * @param proof the HdNodeReveal logicsig transaction
+   * @param proof the Bip32NodeReveal logicsig transaction
    */
-  rotateHd(mbrPayment: gtxn.PaymentTxn, proof: gtxn.PaymentTxn): void {
+  rotateBip32(mbrPayment: gtxn.PaymentTxn, proof: gtxn.PaymentTxn): void {
     // The logicsig only approves if note = g || coin_type_node || ed_key || path and coin_type_node derives ed_key via
     // path
-    assert(proof.sender === compile(HdNodeReveal).account, 'must be HD node reveal logicsig')
+    assert(proof.sender === compile(Bip32NodeReveal).account, 'must be BIP32 node reveal logicsig')
     const nodeId = op.sha256(proof.note.slice(0, 97))
     const edKey = proof.note.slice(97, 129).toFixed({ length: 32 })
 
-    assert(this.hdReveals(nodeId).exists, 'node not revealed')
-    assert(Global.round >= this.hdReveals(nodeId).value.expirationRound, 'node reveal not final')
-    const commitIndex = this.hdReveals(nodeId).value.commitIndex
+    assert(this.bip32Reveals(nodeId).exists, 'node not revealed')
+    assert(Global.round >= this.bip32Reveals(nodeId).value.expirationRound, 'node reveal not final')
+    const commitIndex = this.bip32Reveals(nodeId).value.commitIndex
 
     const mbrBefore = Global.currentApplicationAddress.minBalance
-    const existing = this.hdRotations(edKey)
+    const existing = this.bip32Rotations(edKey)
     if (existing.exists) {
-      assert(commitIndex < this.hdReveals(existing.value).value.commitIndex, 'earlier node already rotated key')
+      assert(commitIndex < this.bip32Reveals(existing.value).value.commitIndex, 'earlier node already rotated key')
     }
     existing.value = nodeId
     this.checkMbrPayment(mbrPayment, mbrBefore)
@@ -217,7 +217,7 @@ export class ProofOfSeed extends Contract {
    */
   @abimethod({ readonly: true })
   getRotatedKeyHash(edKey: bytes<32>): bytes<32> {
-    // Earliest commitment across the non-HD reveal and the HD rotation (if any)
+    // Earliest commitment across the non-BIP32 reveal and the BIP32 rotation (if any)
     let found = false
     let commitIndex: uint64 = 0
     let expirationRound: uint64 = 0
@@ -229,8 +229,8 @@ export class ProofOfSeed extends Contract {
       expirationRound = reveal.expirationRound
       pqKeyHash = op.sha256(reveal.pqKey)
     }
-    if (this.hdRotations(edKey).exists) {
-      const node = clone(this.hdReveals(this.hdRotations(edKey).value).value)
+    if (this.bip32Rotations(edKey).exists) {
+      const node = clone(this.bip32Reveals(this.bip32Rotations(edKey).value).value)
       if (!found || node.commitIndex < commitIndex) {
         found = true
         expirationRound = node.expirationRound
@@ -260,17 +260,17 @@ export class ProofOfSeed extends Contract {
    */
   @abimethod({ readonly: true })
   getNodeKeyHash(nodeId: bytes<32>): bytes<32> {
-    assert(this.hdReveals(nodeId).exists, 'no reveal for node')
-    const reveal = clone(this.hdReveals(nodeId).value)
+    assert(this.bip32Reveals(nodeId).exists, 'no reveal for node')
+    const reveal = clone(this.bip32Reveals(nodeId).value)
     assert(Global.round >= reveal.expirationRound, 'reveal not final')
     return op.sha256(reveal.pqKey)
   }
 
   /** The current earliest-committed valid reveal for a node (may still change before its expiration round) */
   @abimethod({ readonly: true })
-  getHdReveal(nodeId: bytes<32>): RevealInfo {
-    assert(this.hdReveals(nodeId).exists, 'no reveal for node')
-    const reveal = clone(this.hdReveals(nodeId).value)
+  getBip32Reveal(nodeId: bytes<32>): RevealInfo {
+    assert(this.bip32Reveals(nodeId).exists, 'no reveal for node')
+    const reveal = clone(this.bip32Reveals(nodeId).value)
     return {
       commitIndex: reveal.commitIndex,
       expirationRound: reveal.expirationRound,
