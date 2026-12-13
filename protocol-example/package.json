@@ -1,0 +1,22 @@
+{
+  "name": "protocol-example",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Minimal in-memory example of the commit-reveal proof-of-seed protocol",
+  "license": "ISC",
+  "type": "module",
+  "scripts": {
+    "start": "node index.ts",
+    "typecheck": "tsc"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "prettier": "^3.10.2",
+    "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "@algorandfoundation/xhd-wallet-api": "2.0.0-canary.3",
+    "@noble/ed25519": "^3.3.0",
+    "@noble/post-quantum": "^0.8.0"
+  }
+}

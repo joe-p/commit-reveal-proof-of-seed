@@ -2,6 +2,13 @@
 
 In an emergency where quantum computing advances break Ed25519 signatures, blockchains may need to freeze Ed25519 accounts. This repository describes a protocol for unfreezing an account and rotating it to a post-quantum (PQ) key by proving knowledge of its underlying seed. It includes a proof-of-concept implemented on Algorand, though the protocol itself works for any blockchain.
 
+## Repository Layout
+
+This is a pnpm workspace with two packages:
+
+- [`protocol-example/`](protocol-example) — a minimal, blockchain-agnostic, in-memory implementation of the protocol. It verifies RFC 8032 seed proofs with `@noble/ed25519` and BIP32 derivation proofs with `@algorandfoundation/xhd-wallet-api`.
+- [`algorand-contract-poc/`](algorand-contract-poc) — an Algorand smart-contract proof of concept. This only exists to demonstrate the required computation can be done on a real network within current transaction limits. A real implementation MUST be implemented at the protocol level.
+
 ## Why This Works
 
 A quantum attacker with a public key `A` can compute its Ed25519 private scalar `a` and forge signatures. However, standard Ed25519 keys derive `a` by hashing a 32-byte seed (`SHA-512(seed)`), and hash preimages remain hard to invert even for quantum computers. Only the legitimate owner knows the original seed (or BIP32 parent node).
@@ -105,14 +112,14 @@ In production, this protocol would live at the consensus/protocol layer. This re
 
 ### Components
 
-- [`contracts/proof-of-seed.algo.ts`](contracts/proof-of-seed.algo.ts) — Stateful app managing commitments, reveals, and final PQ key registrations.
-- [`contracts/seed-reveal.algo.ts`](contracts/seed-reveal.algo.ts) — Stateless LogicSig proving a 32-byte seed derives an Ed25519 public key.
-- [`contracts/bip32-node-reveal.algo.ts`](contracts/bip32-node-reveal.algo.ts) — Stateless LogicSig proving a BIP32-Ed25519 `coin_type_node` derives an Ed25519 public key via `account'/change/index`.
-- [`tests/bip32-ed25519.ts`](tests/bip32-ed25519.ts) — Reference derivation used by tests, cross-checked against `@algorandfoundation/xhd-wallet-api` (including its `keyGen` addresses).
+- [`algorand-contract-poc/contracts/proof-of-seed.algo.ts`](algorand-contract-poc/contracts/proof-of-seed.algo.ts) — Stateful app managing commitments, reveals, and final PQ key registrations.
+- [`algorand-contract-poc/contracts/seed-reveal.algo.ts`](algorand-contract-poc/contracts/seed-reveal.algo.ts) — Stateless LogicSig proving a 32-byte seed derives an Ed25519 public key.
+- [`algorand-contract-poc/contracts/bip32-node-reveal.algo.ts`](algorand-contract-poc/contracts/bip32-node-reveal.algo.ts) — Stateless LogicSig proving a BIP32-Ed25519 `coin_type_node` derives an Ed25519 public key via `account'/change/index`.
+- [`algorand-contract-poc/tests/bip32-ed25519.ts`](algorand-contract-poc/tests/bip32-ed25519.ts) — Reference derivation used by tests, cross-checked against `@algorandfoundation/xhd-wallet-api` (including its `keyGen` addresses).
 
 ### Commit/Reveal App
 
-[`contracts/proof-of-seed.algo.ts`](contracts/proof-of-seed.algo.ts) sets global `D > 0` and `W > 0` at creation. Each commitment stores its own `(R, E)`. Reveals are stored per commitment so concurrent reveals never conflict, and final rotations/registrations are written only on round `E + 1` if not already present. Callers fund any box MBR increase with the `mbrPay` transaction in each call.
+[`algorand-contract-poc/contracts/proof-of-seed.algo.ts`](algorand-contract-poc/contracts/proof-of-seed.algo.ts) sets global `D > 0` and `W > 0` at creation. Each commitment stores its own `(R, E)`. Reveals are stored per commitment so concurrent reveals never conflict, and final rotations/registrations are written only on round `E + 1` if not already present. Callers fund any box MBR increase with the `mbrPay` transaction in each call.
 
 | Available When | Method | Behavior |
 | --- | --- | --- |
@@ -129,7 +136,7 @@ In production, this protocol would live at the consensus/protocol layer. This re
 
 ### Non-BIP32 Seed Reveal LogicSig
 
-[`contracts/seed-reveal.algo.ts`](contracts/seed-reveal.algo.ts) proves that a 32-byte `seed` derives `ed_key` (RFC 8032).
+[`algorand-contract-poc/contracts/seed-reveal.algo.ts`](algorand-contract-poc/contracts/seed-reveal.algo.ts) proves that a 32-byte `seed` derives `ed_key` (RFC 8032).
 
 #### Verifying `a*B == A` without scalar multiplication
 
@@ -148,7 +155,7 @@ The AVM does not expose Ed25519 scalar multiplication, so the LogicSig construct
 
 ### BIP32 Node Reveal LogicSig
 
-[`contracts/bip32-node-reveal.algo.ts`](contracts/bip32-node-reveal.algo.ts) proves that a revealed BIP32-Ed25519 extended private key `coin_type_node = kL || kR || cc` derives `ed_key` along `account'/change/index` (one hardened step, then two soft steps).
+[`algorand-contract-poc/contracts/bip32-node-reveal.algo.ts`](algorand-contract-poc/contracts/bip32-node-reveal.algo.ts) proves that a revealed BIP32-Ed25519 extended private key `coin_type_node = kL || kR || cc` derives `ed_key` along `account'/change/index` (one hardened step, then two soft steps).
 
 #### Derivation & Witness Checks
 
@@ -171,6 +178,9 @@ The final scalar `kL` is used unclamped (per BIP32-Ed25519), and `kL*B == ed_key
 ## Running Locally
 
 ```sh
-npm run build   # compile contracts to artifacts/
-npm test        # requires `algokit localnet start` (simulate + dev-mode rounds)
+pnpm install          # install workspace dependencies
+pnpm build            # compile contracts to algorand-contract-poc/artifacts/
+pnpm test             # requires `algokit localnet start` (simulate + dev-mode rounds)
+pnpm typecheck        # type-check protocol-example/
+pnpm example          # run the in-memory protocol example
 ```
