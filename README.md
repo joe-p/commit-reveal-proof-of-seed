@@ -49,9 +49,12 @@ For BIP32 wallets, recovering the Algorand coin-type node once recovers every st
 
 ### Censorship Resistance
 
-Safety relies on the network's censorship resistance across the reveal window `W = E - R`. Once an owner's commitment is confirmed on-chain and they broadcast their reveal, an attacker who reads the seed from that reveal can commit to it themselves—but because `D > 0`, their `E + 1` is strictly later, so they can only win if they prevent the owner from revealing before `E` (or, in the smart contract PoC, from executing the rotation on `E + 1`).
+Safety relies on the network's censorship resistance across the reveal window `W = E - R`. Once an owner's commitment is confirmed on-chain and they broadcast their reveal, an attacker who reads the seed from that reveal can commit to it themselves—but because `D > 0`, their `E + 1` is strictly later, so they can only win if they prevent the owner from revealing before `E` (or, in the smart contract PoC, from executing the rotation on `E + 1`. See note below).
 
 `W` should be chosen so that censoring a transaction for `W` consecutive rounds has negligible probability, and `D` must be positive (`> 0`).
+
+> [!IMPORTANT]
+> The E+1 rotation is NOT censorship resistant in a smart contract (or more generally if its triggered via a censorable transaction). In a real protocol implementation, however, the rotation would happen automatically at the beginning of every round.
 
 ### BIP32 Path Shape
 
