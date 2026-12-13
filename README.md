@@ -13,48 +13,45 @@ Publishing the seed directly would allow anyone watching the mempool to steal it
 ### Timeline & Parameters
 
 Two global parameters are fixed by the protocol:
-- **`D` (reveal delay)**: Rounds between committing and when a reveal is first accepted (can be `0`).
-- **`W` (reveal window)**: Rounds during which a commitment can be revealed.
+- **`D` (reveal delay)**: Rounds between committing and when a reveal is first accepted (must be `> 0`).
+- **`W` (reveal window)**: Rounds during which a commitment can be revealed (must be `> 0`).
 
-A commitment submitted at round **`C`** gets its own reveal window **`[R, E)`**:
+A commitment submitted at round **`C`** gets its own reveal window **`[R, E)`** and finalizes on round **`E + 1`**:
 
 ```text
-C (commit) ──[ delay D ]──▶ R = C + D (reveal opens) ──[ window W ]──▶ E = R + W (finality)
+C (commit) ──[ delay D ]──▶ R = C + D (reveal opens) ──[ window W ]──▶ E = R + W ──▶ E + 1 (rotate/register)
                               └────── reveal valid while R <= round < E ──────┘
 ```
-
-Every commitment is also assigned a strictly increasing global sequence number so two commitments in the same round never tie.
 
 ### Non-BIP32 Accounts
 
 For standard seed-derived accounts:
 
 1. **Commit** `H(domain || seed || ed_key || pq_key)` at round `C`.
-2. **Reveal** `seed` (with proof that `seed` derives `ed_key`) during `R <= round < E`.
-3. **Finalize** at `round >= E`: if this is the earliest-committed valid reveal for `ed_key`, rotate `ed_key` to `pq_key`.
+2. **Reveal** `seed` (with proof that `seed` derives `ed_key`) during `R <= round < E`. Reveals are stored per commitment so they never interfere with one another.
+3. **Rotate** on round `E + 1`: if `ed_key` has not already been rotated, rotate `ed_key` to `pq_key`.
 
 ### BIP32 Accounts (BIP32-Ed25519)
 
 For BIP32 wallets, recovering the Algorand coin-type node once recovers every standard address under it without exposing keys for other blockchains. Here `coin_type_node = kL || kR || cc` is the extended private key at `m/44'/283'`, and `g` is the derivation type (`9` for Peikert, `32` for Khovratovich).
 
 1. **Commit** `H(domain || g || coin_type_node || pq_key)` at round `C`.
-2. **Reveal** `g` and `coin_type_node` during `R <= round < E`.
-3. **Register** at `round >= E`: if this is the earliest-committed valid reveal for that node, bind `coin_type_node` to `pq_key`.
+2. **Reveal** `g` and `coin_type_node` during `R <= round < E` (stored per commitment).
+3. **Register** on round `E + 1`: if `coin_type_node` has not already been registered, bind `coin_type_node` to `pq_key`.
 4. **Rotate addresses**: once the node is registered, anyone can submit a derivation proof to rotate any address at `coin_type_node/account'/change/index` to that node's `pq_key`.
 
 ### Finality
 
-- **Earliest commitment wins:** A stored reveal can only be replaced by a valid reveal whose commitment has a lower sequence number.
-- **Why a reveal is final at its own `E`:** Because `D` and `W` are fixed, an earlier commitment never expires later than a newer one (`C1 <= C2` implies `E1 <= E2`). Once the current winning reveal reaches its own `E`, every earlier commitment that could have beaten it has already expired and can no longer be revealed.
-- **Why copying a revealed seed fails:** Anyone who sees a revealed seed or node can commit to it, but their commitment receives a higher sequence number than the one already revealed, so it can never win.
+- **No overwrites:** Rotations and node registrations are written once (only if the key or node does not already exist) on round `E + 1`.
+- **Why copying a revealed seed fails:** Because `D > 0`, anyone who sees a revealed seed or node can only commit in a strictly later round `C2 > C1`, giving them a strictly later `E2 + 1 > E1 + 1`. The earlier commitment rotates/registers on `E1 + 1`, so the later commitment is rejected on `E2 + 1`.
 
 ## Safety Assumptions
 
 ### Censorship Resistance
 
-Safety relies on the network's censorship resistance across the reveal window `W = E - R`. Once an owner's commitment is confirmed on-chain and they broadcast their reveal, an attacker who reads the seed from that reveal can commit to it themselves—but they can only win if they censor the owner's reveal until round `E`.
+Safety relies on the network's censorship resistance across the reveal window `W = E - R`. Once an owner's commitment is confirmed on-chain and they broadcast their reveal, an attacker who reads the seed from that reveal can commit to it themselves—but because `D > 0`, their `E + 1` is strictly later, so they can only win if they prevent the owner from revealing before `E` (or, in the smart contract PoC, from executing the rotation on `E + 1`).
 
-`W` should be chosen so that censoring a transaction for `W` consecutive rounds has negligible probability. `D` does not affect safety and can be `0`; only `W` needs a censorship margin.
+`W` should be chosen so that censoring a transaction for `W` consecutive rounds has negligible probability, and `D` must be positive (`> 0`).
 
 ### BIP32 Path Shape
 
@@ -90,7 +87,7 @@ Both designs rely on the same property—that `SHA-512` preimages remain hard to
 | | Proof of Seed (Commit-Reveal) | Ed25519 PoKoS (Plonky3 STARK) |
 | --- | --- | --- |
 | **Seed secrecy** | Reveals the seed (or BIP32 coin-type node) on-chain. Unsafe for non-BIP32 keys reused across networks; BIP32 wallets isolate other chains by revealing only `m/44'/283'`. | Zero-knowledge. The seed never leaves the prover and can safely be reused across chains or to derive PQ keys from the same root. |
-| **Front-running defense** | Commit-reveal with global sequence numbers; relies on L1 censorship resistance across reveal window `W`. | Cryptographic: a 32-byte `context` (e.g., hash of the PQ key) is bound into the Fiat-Shamir transcript. No reveal window needed. |
+| **Front-running defense** | Commit-reveal with `D > 0` and finalization on `E + 1`; relies on L1 censorship resistance across reveal window `W`. | Cryptographic: a 32-byte `context` (e.g., hash of the PQ key) is bound into the Fiat-Shamir transcript. No reveal window needed. |
 | **Client cost** | Negligible compute and memory (microseconds; runs on mobile and browser wallets). | Heavy: ~1.8 s and ~5.6 GB peak RAM at default 100-bit settings (`log_blowup = 10`; ~2.9 GB at `log_blowup = 9`). |
 | **Proof / payload size** | 64 bytes (non-BIP32) or 205 bytes (BIP32) + 32-byte commitment. | ~66 KB serialized STARK (~62–69 KB depending on blowup). |
 | **On-chain verification** | Single atomic group using existing opcodes (`sha512`, `ed25519verify_bare`). | ~75 ms natively; on-chain verification requires uploading the proof to a buffer account and verifying it across multiple transactions. |
@@ -112,18 +109,20 @@ In production, this protocol would live at the consensus/protocol layer. This re
 
 ### Commit/Reveal App
 
-[`contracts/proof-of-seed.algo.ts`](contracts/proof-of-seed.algo.ts) sets global `D` and `W` at creation. Each commitment receives a sequence number from a global counter and stores its own `(index, R, E)`. Each reveal stores its commitment's `(index, E, pq_key)`. Callers fund any box MBR increase with the `mbrPay` transaction in each call.
+[`contracts/proof-of-seed.algo.ts`](contracts/proof-of-seed.algo.ts) sets global `D > 0` and `W > 0` at creation. Each commitment stores its own `(R, E)`. Reveals are stored per commitment so concurrent reveals never conflict, and final rotations/registrations are written only on round `E + 1` if not already present. Callers fund any box MBR increase with the `mbrPay` transaction in each call.
 
 | Available When | Method | Behavior |
 | --- | --- | --- |
-| Always | `commit(mbrPay, commitment)` | Stores `commitment => (index, R, E)` with `R = round + D` and `E = R + W`, and returns it. Commitment is `sha256("proof-of-seed/non-bip32/commit" \|\| seed \|\| ed_key \|\| pq_key)` or `sha256("proof-of-seed/bip32/commit" \|\| g \|\| coin_type_node \|\| pq_key)`. Rejects duplicates. |
-| `R <= round < E` | `reveal(mbrPay, seedRevealTxn, pq_key)` | Verifies `seedRevealTxn` is sent by `NonBip32SeedReveal` (proving `seed` derives `ed_key`) and that the matching commitment exists. Stores `ed_key => (index, E, pq_key)` in box `"r"`, replacing an existing entry only if the new commitment is earlier. |
-| `R <= round < E` | `revealBip32(mbrPay, g, coin_type_node, pq_key)` | Verifies the matching BIP32 commitment exists. Stores `node_id = sha256(g \|\| coin_type_node) => (index, E, pq_key)` in box `"n"` under the same earliest-commitment rule. No LogicSig is needed here because a node only gains rights over addresses later proven beneath it. |
-| Node reveal's `round >= E` | `rotateBip32(mbrPay, proofTxn)` | Verifies `proofTxn` is sent by `Bip32NodeReveal` (proving `ed_key` derives from `coin_type_node` via `account'/change/index`) and that `node_id` is finalized. Stores `ed_key => node_id` in box `"a"` (only 32 bytes per address instead of duplicating `pq_key`), replacing an existing rotation only if the new node's commitment is earlier. Anyone can submit this once the node is public. |
-| Winning reveal's `round >= E` | `getRotatedKeyHash(ed_key)` | Returns `sha256(pq_key)` for `ed_key` from its non-BIP32 reveal or its BIP32 rotation (if both exist, the earlier commitment wins). |
-| Node reveal's `round >= E` | `getNodeKeyHash(node_id)` | Returns `sha256(pq_key)` for the registered BIP32 node. |
+| Always | `commit(mbrPay, commitment)` | Stores `commitment => (R, E)` with `R = round + D` and `E = R + W`, and returns it. Commitment is `sha256("proof-of-seed/non-bip32/commit" \|\| seed \|\| ed_key \|\| pq_key)` or `sha256("proof-of-seed/bip32/commit" \|\| g \|\| coin_type_node \|\| pq_key)`. Rejects duplicates. |
+| `R <= round < E` | `reveal(mbrPay, seedRevealTxn, pq_key)` | Verifies `seedRevealTxn` is sent by `NonBip32SeedReveal` (proving `seed` derives `ed_key`) and that the matching commitment exists. Stores `commitment => (ed_key, E, pq_key)` in box `"r"`. |
+| `round === E + 1` | `rotate(commitment)` | Verifies `commitment` was revealed and `ed_key` is not already rotated. Deletes the pending reveal box and stores `ed_key => pq_key` in box `"k"`. |
+| `R <= round < E` | `revealBip32(mbrPay, g, coin_type_node, pq_key)` | Verifies the matching BIP32 commitment exists. Stores `commitment => (node_id, E, pq_key)` in box `"n"`, where `node_id = sha256(g \|\| coin_type_node)`. No LogicSig is needed here because a node only gains rights over addresses later proven beneath it. |
+| `round === E + 1` | `registerBip32(commitment)` | Verifies `commitment` was revealed and `node_id` is not already registered. Deletes the pending reveal box and stores `node_id => pq_key` in box `"b"`. |
+| After node registered | `rotateBip32(mbrPay, proofTxn)` | Verifies `proofTxn` is sent by `Bip32NodeReveal` (proving `ed_key` derives from `coin_type_node` via `account'/change/index`), that `node_id` is registered, and that `ed_key` is not already rotated. Stores `ed_key => node_id` in box `"a"` (only 32 bytes per address instead of duplicating `pq_key`). Anyone can submit this once the node is registered. |
+| After key rotated | `getRotatedKeyHash(ed_key)` | Returns `sha256(pq_key)` for `ed_key` from its non-BIP32 rotation or its BIP32 rotation. |
+| After node registered | `getNodeKeyHash(node_id)` | Returns `sha256(pq_key)` for the registered BIP32 node. |
 
-> **Why getters return hashes:** PQ keys (such as 1,793-byte Falcon-1024 keys) exceed the 1,024-byte ABI return limit, so read methods return `sha256(pq_key)`. The full key can be read directly from the `"r" || ed_key` box (non-BIP32) or `"n" || node_id` box (BIP32).
+> **Why getters return hashes:** PQ keys (such as 1,793-byte Falcon-1024 keys) exceed the 1,024-byte ABI return limit, so read methods return `sha256(pq_key)`. The full key can be read directly from the `"k" || ed_key` box (non-BIP32) or `"b" || node_id` box (BIP32).
 
 ### Non-BIP32 Seed Reveal LogicSig
 
