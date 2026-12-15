@@ -101,7 +101,6 @@ Both designs rely on the same property—that `SHA-512` preimages remain hard to
 | **Client cost** | Negligible compute and memory (microseconds; runs on mobile and browser wallets). | Heavy: ~1.8 s and ~5.6 GB peak RAM at default 100-bit settings (`log_blowup = 10`; ~2.9 GB at `log_blowup = 9`). |
 | **Proof / payload size** | 64 bytes (non-BIP32) or 205 bytes (BIP32) + 32-byte commitment. | ~66 KB serialized STARK (~62–69 KB depending on blowup). |
 | **On-chain verification** | Single atomic group using existing opcodes (`sha512`, `ed25519verify_bare`). | ~75 ms natively; on-chain verification requires uploading the proof to a buffer account and verifying it across multiple transactions. |
-| **BIP32 wallet support** | Supports BIP32-Ed25519 directly; one coin-type reveal recovers all standard addresses beneath it. | RFC 8032 32-byte seeds only. Covers SLIP-0010 wallets one address at a time (each leaf key is an RFC 8032 seed), but cannot batch-recover a tree or verify BIP32-Ed25519 unclamped scalars. |
 | **Complexity & assumptions** | Minimal: SHA-256, SHA-512, and Ed25519 verification; small, easily auditable logic. | High: custom STARK AIR proving SHA-512 and non-native 255-bit Ed25519 scalar multiplication in a 31-bit field, plus FRI soundness assumptions. |
 
 
